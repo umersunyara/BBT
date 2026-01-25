@@ -239,12 +239,19 @@ def admin_dashboard(request):
     current_year = timezone.now().year
     monthly_revenue = []
     
-    for month in range(1, 13):
-        month_revenue = Student.objects.filter(
-            created_at__year=current_year,
-            created_at__month=month
-        ).aggregate(total=Sum('discounted_price'))['total'] or 0
-        monthly_revenue.append(month_revenue)
+    # Get monthly revenue data for the chart using optimized aggregation (1 query instead of 12)
+    from django.db.models.functions import ExtractMonth
+    
+    monthly_stats = Student.objects.filter(
+        created_at__year=current_year
+    ).annotate(
+        month=ExtractMonth('created_at')
+    ).values('month').annotate(
+        total=Sum('discounted_price')
+    ).order_by('month')
+    
+    revenue_map = {item['month']: item['total'] for item in monthly_stats}
+    monthly_revenue = [float(revenue_map.get(m, 0)) for m in range(1, 13)]
     
     context = {
         'total_csrs': total_csrs,

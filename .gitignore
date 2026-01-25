@@ -34,7 +34,7 @@ staticfiles/
 venv/
 env/
 ENV/
-.env
+
 
 # Editor
 .vscode/

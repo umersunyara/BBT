@@ -378,15 +378,23 @@ def trainer_dashboard(request):
     assigned_courses = TrainerCourse.objects.filter(trainer=trainer, is_active=True).select_related('course', 'batch')
     
     # Calculate Total Students
-    # Optimization: If the number of courses is large, this loop could be slow.
-    # However, given the conditional logic (schedule filtering), a python loop is acceptable for typical trainer loads (<20 courses).
+    # Optimization: Use a single query with Q objects instead of iterating
     total_students = 0
     assigned_courses_list = list(assigned_courses) # caching the queryset
     
-    for tc in assigned_courses_list:
-        schedule = getattr(tc, 'schedule', None)
-        students_qs = _students_for_assignment(tc.course, tc.batch, schedule)
-        total_students += students_qs.count()
+    if assigned_courses_list:
+        student_query = Q()
+        for tc in assigned_courses_list:
+            q = Q(courses=tc.course)
+            if tc.batch:
+                q &= Q(batch=tc.batch)
+            schedule = getattr(tc, 'schedule', None)
+            if schedule:
+                q &= Q(schedule=schedule)
+            student_query |= q
+        
+        # Count unique students matching any of the assignments
+        total_students = Student.objects.filter(student_query).distinct().count()
         
     # Today's completed lectures for this trainer
     today = timezone.now().date()
