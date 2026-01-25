@@ -208,8 +208,8 @@
                     <div class="form-group mb-3">
                         <label for="edit_status_{{ batch.id }}">Status</label>
                         <select class="form-control" id="edit_status_{{ batch.id }}" name="status">
-                            <option value="active" {% if batch.status=='active' %}selected{% endif %}>Active</option>
-                            <option value="inactive" {% if batch.status=='inactive' %}selected{% endif %}>Inactive
+                            <option value="active" {% if batch.status == 'active' %}selected{% endif %}>Active</option>
+                            <option value="inactive" {% if batch.status == 'inactive' %}selected{% endif %}>Inactive
                             </option>
                         </select>
                     </div>
