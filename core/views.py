@@ -781,9 +781,13 @@ def batch_management(request):
 def student_management(request):
     """Student management view for CSRs"""
     # Check if user is an admin or a CSR
+    # PERFORMANCE: Prefetch batch student counts to avoid N+1 queries
+    from django.db.models import Count
+    from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
+    
     if request.user.is_superuser:
         # For admin users, show all batches
-        batches = Batch.objects.all().order_by('-created_at')
+        batches = Batch.objects.annotate(student_count_cached=Count('students')).order_by('-created_at')
         csr = None  # Admin doesn't have a CSR profile
     else:
         # For CSR users
@@ -791,11 +795,13 @@ def student_management(request):
             # Get CSR profile directly from the database
             csr = CSRProfile.objects.get(user=request.user)
             # Show all batches to all CSRs, regardless of role
-            batches = Batch.objects.all().order_by('-created_at')
+            batches = Batch.objects.annotate(student_count_cached=Count('students')).order_by('-created_at')
         except CSRProfile.DoesNotExist:
             messages.error(request, 'You are not authorized to access this page.')
             return redirect('login')
+    # PERFORMANCE: Cache courses queryset for reuse
     courses = Course.objects.all().order_by('name')
+    courses_dict = {c.id: c for c in courses}  # For O(1) lookup in POST
     
     # Handle student creation
     if request.method == 'POST':
@@ -822,13 +828,16 @@ def student_management(request):
                 discount_percent = Decimal(discount_percent) if discount_percent else Decimal('0')
                 advance_payment = int(float(advance_payment)) if advance_payment else 0
                 
-                # Calculate total fees from selected courses
+                # PERFORMANCE: Calculate total fees using cached courses dict
                 course_total = 0
+                valid_course_ids = []
                 for course_id in course_ids:
                     try:
-                        course = Course.objects.get(id=course_id)
-                        course_total += course.price
-                    except Course.DoesNotExist:
+                        cid = int(course_id)
+                        if cid in courses_dict:
+                            course_total += courses_dict[cid].price
+                            valid_course_ids.append(cid)
+                    except (ValueError, TypeError):
                         pass
                 
                 # Apply discount as percentage
@@ -882,13 +891,8 @@ def student_management(request):
                         created_by=csr
                     )
                     
-                    # Add courses
-                    for course_id in course_ids:
-                        try:
-                            course = Course.objects.get(id=course_id)
-                            student.courses.add(course)
-                        except Course.DoesNotExist:
-                            pass
+                    # PERFORMANCE: Add courses using precached course objects
+                    student.courses.add(*[courses_dict[cid] for cid in valid_course_ids])
                     
                     messages.success(request, f'Student {name} registered successfully.')
                     return redirect('student_management')
@@ -900,25 +904,38 @@ def student_management(request):
     # Get batch filter parameter if provided
     batch_filter = request.GET.get('batch')
     
-    # Get students based on user role
-    # For admin users and lead CSRs, show all students
-    # For regular CSRs, only show their own students
+    # PERFORMANCE: Get students with optimized queries using select_related and prefetch_related
+    # This eliminates N+1 queries when templates access batch, courses, or created_by
     if request.user.is_superuser or (csr and csr.lead_role):
-        students_query = Student.objects.all().select_related('batch')
+        students_query = Student.objects.all().select_related('batch', 'created_by').prefetch_related('courses')
     else:
-        students_query = Student.objects.filter(created_by=csr).select_related('batch')
+        students_query = Student.objects.filter(created_by=csr).select_related('batch', 'created_by').prefetch_related('courses')
         
     # Apply batch filter if specified
     if batch_filter:
         students_query = students_query.filter(batch_id=batch_filter)
     
-    students = students_query.order_by('-created_at')
+    # PERFORMANCE: Use only() to limit fields if needed, order by indexed field
+    students_list = students_query.order_by('-created_at')
+    
+    # PERFORMANCE: Add pagination to limit students per page (25 per page)
+    paginator = Paginator(students_list, 25)
+    page = request.GET.get('page', 1)
+    
+    try:
+        students = paginator.page(page)
+    except PageNotAnInteger:
+        students = paginator.page(1)
+    except EmptyPage:
+        students = paginator.page(paginator.num_pages)
     
     context = {
         'batches': batches,
         'courses': courses,
         'students': students,
         'csr': csr,  # Pass csr to template for sidebar visibility
+        'is_paginated': paginator.num_pages > 1,
+        'page_obj': students,
     }
     
     return render(request, 'invoice/student_management.html', context)

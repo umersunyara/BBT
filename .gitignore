@@ -37,8 +37,9 @@ ENV/
 
 
 # Editor
-.vscode/
 .idea/
 *.swp
 *.swo
 .DS_Store
+config.bat
+node_modules
